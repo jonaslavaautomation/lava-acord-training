@@ -19,8 +19,11 @@ export function relativeTime(iso: string | null): string {
   return `${w} week${w > 1 ? 's' : ''} ago`;
 }
 
+export interface VideoRow { user_id: string; module_id: AcordId; completed: boolean; last_heartbeat_at: string | null }
+
 export interface TrainerData {
   students: TrainerStudent[];
+  videos: VideoRow[];
   activity: TrainerActivity[];
   profiles: Profile[];
   attempts: AttemptRow[];
@@ -31,7 +34,7 @@ export interface TrainerData {
 
 /** Real cohort data for trainers/admins (RLS lets staff read all profiles, progress and attempts). */
 export function useTrainerData(): TrainerData {
-  const [state, setState] = useState<Omit<TrainerData, 'reload'>>({ students: [], activity: [], profiles: [], attempts: [], loading: true, error: null });
+  const [state, setState] = useState<Omit<TrainerData, 'reload'>>({ students: [], videos: [], activity: [], profiles: [], attempts: [], loading: true, error: null });
 
   const reload = useCallback(async () => {
     try {
@@ -45,7 +48,7 @@ export function useTrainerData(): TrainerData {
       if (v.error) throw v.error;
       const profiles = (p.data ?? []) as Profile[];
       const attempts = (a.data ?? []) as AttemptRow[];
-      const videos = (v.data ?? []) as { user_id: string; module_id: AcordId; completed: boolean; last_heartbeat_at: string | null }[];
+      const videos = (v.data ?? []) as VideoRow[];
       const names = new Map(profiles.map((x) => [x.id, x.full_name || x.email || 'Trainee']));
 
       const students: TrainerStudent[] = profiles.filter((x) => x.role === 'student').map((s) => {
@@ -86,7 +89,7 @@ export function useTrainerData(): TrainerData {
         .slice(0, 10)
         .map((x) => ({ id: x.id, studentName: names.get(x.user_id) ?? x.student_name, moduleName: `ACORD ${x.module_id}`, score: x.score, attempt: x.attempt_number, timestamp: relativeTime(x.submitted_at) }));
 
-      setState({ students, activity, profiles, attempts, loading: false, error: null });
+      setState({ students, videos, activity, profiles, attempts, loading: false, error: null });
     } catch (err) {
       setState((s) => ({ ...s, loading: false, error: (err as Error).message }));
     }

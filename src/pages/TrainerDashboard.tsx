@@ -11,6 +11,8 @@ import {
   UserCheck,
   GraduationCap,
   Award,
+  FileDown,
+  Loader2,
 } from 'lucide-react';
 import { Topbar } from '../components/Topbar';
 import { Badge, ProgressBar, ScoreRing, StatCard, SectionTitle } from '../components/ui';
@@ -22,8 +24,26 @@ import { KnowledgeCheckResults } from '../components/KnowledgeCheckResults';
 export function TrainerDashboard() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'attention' | 'completed'>('all');
-  const { navigate } = useApp();
-  const { students: TRAINER_STUDENTS, activity: TRAINER_ACTIVITY, loading, error } = useTrainerData();
+  const { navigate, student } = useApp();
+  const { students: TRAINER_STUDENTS, activity: TRAINER_ACTIVITY, profiles, attempts, videos, loading, error } = useTrainerData();
+  const [reportTrainer, setReportTrainer] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const trainerNames = [...new Set(profiles.filter((p) => p.role === 'student' && p.trainer_name?.trim()).map((p) => p.trainer_name!.trim()))]
+    .sort((a, b) => a.localeCompare(b));
+
+  const downloadReport = async () => {
+    setReportBusy(true);
+    setReportError(null);
+    try {
+      const { downloadProgressReport } = await import('../lib/progressReportPdf');
+      await downloadProgressReport({ profiles, attempts, videos, trainer: reportTrainer || null, generatedBy: student.name });
+    } catch (err) {
+      setReportError(`Could not create the PDF: ${(err as Error).message}`);
+    } finally {
+      setReportBusy(false);
+    }
+  };
 
   const totalStudents = TRAINER_STUDENTS.length;
   const activeStudents = TRAINER_STUDENTS.filter((s) => s.status === 'active').length;
@@ -166,6 +186,37 @@ export function TrainerDashboard() {
           {/* Recent activity */}
           <div>
             <SectionTitle title="Recent Activity" subtitle="Latest submissions" />
+
+            {/* Progress report PDF */}
+            <div className="card p-4 mb-3 border-lava-600/25 bg-gradient-to-br from-lava-600/[0.07] to-transparent">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-lava-600/15 border border-lava-600/30 flex items-center justify-center shrink-0">
+                  <FileDown className="w-4 h-4 text-lava-300" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-white">Progress report (PDF)</h3>
+                  <p className="text-xs text-muted-400 mt-0.5 leading-relaxed">A colour report of every trainee's progress, scores and recent activity, ready to send to your trainers.</p>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-2">
+                {trainerNames.length > 0 && (
+                  <select
+                    value={reportTrainer}
+                    onChange={(e) => setReportTrainer(e.target.value)}
+                    aria-label="Which trainees to include"
+                    className="flex-1 min-w-0 rounded-lg bg-bg-base border border-line-subtle text-xs text-slate-200 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-lava-500/50"
+                  >
+                    <option value="">All trainers</option>
+                    {trainerNames.map((t) => <option key={t} value={t}>Trainer: {t}</option>)}
+                  </select>
+                )}
+                <button onClick={downloadReport} disabled={reportBusy || loading} className="btn-primary text-xs px-3 py-2 justify-center disabled:opacity-60">
+                  {reportBusy ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Creating…</> : <><FileDown className="w-3.5 h-3.5" /> Download PDF</>}
+                </button>
+              </div>
+              {reportError && <p className="text-xs text-lava-300 mt-2">{reportError}</p>}
+            </div>
+
             <div className="card divide-y divide-line-subtle">
               {TRAINER_ACTIVITY.length === 0 && <div className="p-6 text-center text-sm text-muted-500">{loading ? 'Loading…' : 'No submissions yet.'}</div>}
               {TRAINER_ACTIVITY.map((act) => (
