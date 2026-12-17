@@ -14,6 +14,10 @@ interface AuthState {
   isTrainee: boolean;
   startTraining: (details: TraineeDetails) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  /** True after opening a password-reset or invite email link: the user must choose a password first. */
+  needsNewPassword: boolean;
+  /** Sets the signed-in user's password (reset link, invite link or Settings). */
+  updatePassword: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -27,10 +31,14 @@ export interface TraineeDetails {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/** Reset and invite links from Supabase emails land with "type=recovery" / "type=invite" in the address. */
+const OPENED_FROM_EMAIL_LINK = typeof window !== 'undefined' && /type=(recovery|invite)/.test(window.location.hash + window.location.search);
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [needsNewPassword, setNeedsNewPassword] = useState(OPENED_FROM_EMAIL_LINK);
 
   const loadProfile = useCallback(async (uid: string | undefined) => {
     if (!uid) { setProfile(null); return; }
@@ -51,7 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await loadProfile(data.session?.user.id);
       if (active) setLoading(false);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') setNeedsNewPassword(true);
+      if (event === 'SIGNED_OUT') setNeedsNewPassword(false);
       setSession(s);
       // Defer DB calls out of the auth callback (supabase-js recommendation).
       setTimeout(() => { loadProfile(s?.user.id); }, 0);
@@ -88,6 +98,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw new Error(error.message);
   }, []);
 
+  const updatePassword = useCallback(async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw new Error(error.message);
+    setNeedsNewPassword(false);
+    // Remove the one-time link details from the address bar.
+    if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setProfile(null);
@@ -100,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isTrainee = !!session?.user.is_anonymous;
 
   return (
-    <AuthContext.Provider value={{ session, profile, loading, isStaff, isAdmin, isTrainee, signIn, startTraining, sendPasswordReset, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ session, profile, loading, isStaff, isAdmin, isTrainee, signIn, startTraining, sendPasswordReset, needsNewPassword, updatePassword, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

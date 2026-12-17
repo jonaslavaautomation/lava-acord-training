@@ -17,6 +17,7 @@ import { UserManagement } from './pages/UserManagement';
 import { Login } from './pages/Login';
 import { ChatAssistant } from './components/ChatAssistant';
 import { TraineeStart } from './pages/TraineeStart';
+import { SetPassword } from './pages/SetPassword';
 
 /** The email/password login is only shown at /admin; everyone else gets the trainee start screen. */
 const isAdminPath = () => /^\/admin\/?$/i.test(window.location.pathname) || window.location.hash === '#admin';
@@ -78,11 +79,12 @@ function AppContent() {
 }
 
 function AuthGate() {
-  const { session, profile, loading, signOut } = useAuth();
+  const { session, profile, loading, signOut, needsNewPassword } = useAuth();
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center"><Loader2 className="w-8 h-8 text-lava-400 animate-spin" /></div>;
   }
   if (!session) return isAdminPath() ? <Login /> : <TraineeStart />;
+  if (needsNewPassword && !session.user.is_anonymous) return <SetPassword />;
   if (!profile) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">

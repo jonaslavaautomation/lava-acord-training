@@ -1,9 +1,10 @@
-import { User, Mail, Calendar, Users, Clock, Bell, Globe, Shield, ChevronRight, Building2, GraduationCap } from 'lucide-react';
+import { User, Mail, Calendar, Users, Clock, Bell, Globe, Shield, Building2, GraduationCap } from 'lucide-react';
 import { useApp } from '../AppContext';
 import { Topbar } from '../components/Topbar';
 import { Badge } from '../components/ui';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { PasswordForm } from '../components/PasswordForm';
 import { supabase } from '../lib/supabase';
 
 export function Settings() {
@@ -116,19 +117,17 @@ export function Settings() {
           </div>
         </div>
 
-        {/* Security */}
-        <div className="card p-6">
-          <div className="flex items-center gap-2 mb-5">
-            <Shield className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-white">Security</h3>
+        {/* Security: password sign-in accounts only (trainees have no password) */}
+        {!isTrainee && (
+          <div className="card p-6">
+            <div className="flex items-center gap-2 mb-1">
+              <Shield className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-semibold text-white">Change password</h3>
+            </div>
+            <p className="text-xs text-muted-400 mb-4">Used to sign in at the administrator page{profile?.email ? ` as ${profile.email}` : ''}.</p>
+            <div className="max-w-sm"><PasswordForm submitLabel="Save new password" /></div>
           </div>
-          <div className="space-y-2">
-            <SettingsLink label="Change Password" detail="Last changed 30 days ago" />
-            <SettingsLink label="Two-Factor Authentication" detail="Not enabled" />
-            <SettingsLink label="Active Sessions" detail="1 device connected" />
-            <SettingsLink label="Data & Privacy" detail="Manage your training data" />
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -201,17 +200,5 @@ function ToggleRow({ label, description, value, onChange }: { label: string; des
         <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${value ? 'translate-x-5' : ''}`} />
       </button>
     </div>
-  );
-}
-
-function SettingsLink({ label, detail }: { label: string; detail: string }) {
-  return (
-    <button className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-bg-hover/50 transition-colors text-left">
-      <div>
-        <div className="text-sm font-medium text-white">{label}</div>
-        <div className="text-xs text-muted-500 mt-0.5">{detail}</div>
-      </div>
-      <ChevronRight className="w-4 h-4 text-muted-600" />
-    </button>
   );
 }

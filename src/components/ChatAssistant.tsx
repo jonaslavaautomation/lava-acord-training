@@ -295,7 +295,10 @@ export function ChatAssistant() {
       samplesRef.current.push(sample);
       reply({ text, sample });
     } catch (e) {
-      reply({ text: `I couldn't create the sample: ${(e as Error).message}` });
+      const msg = (e as Error).message;
+      reply({ text: /is encrypted/i.test(msg)
+        ? `I couldn't create the sample: the ACORD ${form} PDF in Training Materials is encrypted (locked), so its boxes can't be filled. Upload an unlocked copy of the fillable PDF in Training Materials, then try again.`
+        : `I couldn't create the sample: ${msg}` });
     } finally {
       setBusy(false);
     }

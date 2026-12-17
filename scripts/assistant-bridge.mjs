@@ -6,6 +6,7 @@
 // It listens on http://127.0.0.1:5174 only (not reachable from other computers), accepts requests only from the
 // LAVA web app, and reuses api/chat.ts, which still checks that the caller is signed in as the administrator.
 // Claude Code runs with no tools except reading the photos attached to a question.
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -31,6 +32,12 @@ const vite = await createVite({
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
+/** Latest change time of the assistant's code (api/*.ts); when it moves, the code is reloaded on the next request. */
+const apiDir = path.join(root, 'api');
+const apiStamp = () => fs.readdirSync(apiDir).filter((f) => f.endsWith('.ts'))
+  .reduce((max, f) => Math.max(max, fs.statSync(path.join(apiDir, f)).mtimeMs), 0);
+let loadedStamp = apiStamp();
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   const allowed = typeof origin === 'string' && ALLOWED_ORIGINS.has(origin);
@@ -50,6 +57,9 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname !== '/api/chat' || (req.method !== 'GET' && req.method !== 'POST')) { res.statusCode = 404; res.end(); return; }
 
   try {
+    // Pick up code updates (git pull / new forms) without restarting the assistant.
+    const stamp = apiStamp();
+    if (stamp !== loadedStamp) { vite.moduleGraph.invalidateAll(); loadedStamp = stamp; }
     const mod = await vite.ssrLoadModule('/api/chat.ts');
     let response;
     if (req.method === 'GET') {
