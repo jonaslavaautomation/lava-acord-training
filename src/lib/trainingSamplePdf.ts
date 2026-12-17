@@ -1,4 +1,4 @@
-import { PDFButton, PDFDocument, PDFTextField, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFButton, PDFDocument, PDFName, PDFString, PDFTextField, StandardFonts, degrees, rgb } from 'pdf-lib';
 import { fillPdf } from './pdfFill';
 import type { PdfFieldInfo } from '@/types';
 
@@ -18,13 +18,29 @@ export async function buildTrainingSamplePdf(
   /** Extra text printed on page 1 where the form has no field (e.g. the authorized representative's name). */
   stamps: { text: string; x: number; y: number; size: number }[] = [],
 ): Promise<{ bytes: Uint8Array; fieldCount: number }> {
-  // Single-line boxes can't show line breaks: join address lines with commas there.
   const values = { ...sampleValues };
   const probe = await PDFDocument.load(master.slice(), { updateMetadata: false });
-  for (const field of probe.getForm().getFields()) {
+  const probeForm = probe.getForm();
+  // Multi-line boxes: pdf-lib treats a text size it can't read as "auto size", which prints short text huge
+  // (the ACORD 126 writes its 8 pt size in escaped form, "\057ArialMT 8\05600 Tf"), and auto-sized boxes such as the
+  // ACORD 25 Description of Operations print long text too big and cut it off. Read each box's own size from the
+  // blank form (filling rewrites it) and use it, at most 9 pt. A box without its own setting uses the form's default.
+  const formDA = probeForm.acroForm.dict.lookup(PDFName.of('DA'));
+  const defaultDA = formDA instanceof PDFString ? formDA.decodeText() : '';
+  const unescape = (da: string) => da.replace(/\\([0-7]{1,3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+  const multilineSize = new Map<string, number>(); // negative = pdf-lib can't use it (auto or escaped)
+  for (const field of probeForm.getFields()) {
     const name = field.getName();
-    if (field instanceof PDFTextField && values[name]?.includes('\n') && !field.isMultiline()) {
+    if (!(field instanceof PDFTextField)) continue;
+    if (values[name]?.includes('\n') && !field.isMultiline()) {
+      // Single-line boxes can't show line breaks: join address lines with commas there.
       values[name] = values[name].replace(/\s*\n\s*/g, ', ');
+    }
+    if (field.isMultiline() && values[name]) {
+      const rawDA = field.acroField.getDefaultAppearance() || defaultDA;
+      const size = Number(unescape(rawDA).match(/([\d.]+)\s+Tf/)?.[1] ?? 0);
+      const unreadable = rawDA.includes('\\') || size === 0;
+      multilineSize.set(name, unreadable ? -(size || 9) : size);
     }
   }
 
@@ -35,10 +51,12 @@ export async function buildTrainingSamplePdf(
   try {
     const form = doc.getForm();
     for (const f of form.getFields()) if (f instanceof PDFButton) form.removeField(f); // e.g. the form's "Clear All" button
-    // Auto-sized multi-line boxes (e.g. the ACORD 25 Description of Operations) print long text too big and cut it off.
     for (const f of form.getFields()) {
-      if (f instanceof PDFTextField && f.isMultiline() && (f.getText() ?? '').length > 80) {
-        f.setFontSize(9);
+      const own = f instanceof PDFTextField ? multilineSize.get(f.getName()) : undefined;
+      if (own === undefined || !(f instanceof PDFTextField)) continue;
+      // own < 0: the size was unreadable or auto (|own| is the readable size, or 9).
+      if (own < 0 || (f.getText() ?? '').length > 80) {
+        f.setFontSize(Math.min(Math.abs(own), 9));
         f.defaultUpdateAppearances(regularForFields);
       }
     }

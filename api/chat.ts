@@ -97,6 +97,40 @@ Keys (all values are strings unless noted; dates MM/DD/YYYY; money like "$1,000,
 Only fill a coverage line for policies that are in the user's information. If the user's information is not about liability insurance or a certificate at all, reply {"summary": "<short reason>", "missing": []}.`;
 }
 
+/**
+ * task "acord126": same as "acord27", for the ACORD 126 Commercial General Liability Section (src/lib/acord126Layout.ts).
+ */
+export function acord126Prompt(): string {
+  const today = new Date().toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', timeZone: 'America/New_York' });
+  return `You fill out an ACORD 126 (Commercial General Liability Section) for a TRAINING SAMPLE, using only the information, documents and photos the user provided in this conversation (for example a GL quote request email, an intake sheet, a prior declarations page, or typed notes).
+
+Reply with ONLY one JSON object: no prose, no code fences. Omit any key you have no information for. Never invent names, policy numbers, NAIC numbers, class codes, rates, premiums, limits, amounts, dates or answers to questions: if something isn't in the user's information, leave it out and list it in "missing".
+
+Keys (all values are strings unless noted; dates MM/DD/YYYY; money like "$1,000,000"):
+- customer_id: the agency's customer ID for the applicant
+- date: date the form is completed. If not given, use today: ${today}
+- agency_name: producer/agency name
+- policy_number, effective_date (proposed or current policy), carrier_name (insurer's full legal name), naic_code
+- named_insured: applicant's full legal name exactly as it should appear on the policy
+- commercial_general_liability (boolean), claims_made (boolean), occurrence (boolean), owners_contractors_protective (boolean), other_coverage (text, only for another GL coverage)
+- Deductibles: pd_deductible (property damage), bi_deductible (bodily injury), other_deductible_type, other_deductible_amount, deductible_basis ("per claim" | "per occurrence"). A deductible request that doesn't say BI or PD goes in pd_deductible.
+- Limits: general_aggregate, aggregate_applies_per ("policy" | "project" | "location" | "other"), aggregate_applies_other, products_completed_ops (aggregate), personal_adv_injury, each_occurrence, damage_to_rented_premises, medical_expense, employee_benefits, other_coverage_limit_description, other_coverage_limit. In "$1M / $2M occurrence and aggregate" the first is each_occurrence and the second is general_aggregate.
+- Premiums (only if given): premises_operations_premium, products_premium, other_premium, total_premium
+- remarks: short summary of operations, premises (address, square footage, owned or leased), prior carrier and loss history, and anything else an underwriter needs (at most about 600 characters)
+- hazards: array (max 9) of one row per classification { "location": location number like "1", "hazard": row number like "1", "classification": description of the operation, "class_code": GL class code only if given, "premium_basis": the rating basis code only if it is clear ("S" gross sales, "P" payroll, "A" area per 1,000 sq ft, "C" total cost, "U" units, "M" admissions, "T" other), "exposure": the amount for that basis (for example annual sales "$1,200,000"), "territory", "rate_premises", "rate_products", "premium_premises", "premium_products" }
+- Claims made: proposed_retro_date, first_claims_made_retro_date
+- Employee benefits liability: ebl_deductible, ebl_total_employees, ebl_covered_employees, ebl_retro_date
+- Contractors: subcontractor_cost, subcontracted_percent, full_time_employees, part_time_employees, contractors_remarks
+- products: array (max 3) of { "name", "annual_sales", "units_per_year", "months_in_market", "expected_life_months", "intended_use", "principal_components" } for products manufactured or sold
+- Additional interest: additional_interest_type ("additional insured" | "employee as lessor" | "lienholder" | "loss payee" | "mortgagee" | other text), additional_interest_name, additional_interest_address1, additional_interest_address2, additional_interest_city, additional_interest_state, additional_interest_zip, additional_interest_loan_number, additional_interest_certificate_required (boolean), additional_interest_item_description
+- answers: object of the form's Yes/No questions that the user's information actually answers, as { "<key>": { "answer": "Y" | "N", "explanation": text, needed for a "Y" } }. Keys: excluded_or_uninsured, tail_coverage_purchased, draws_plans_for_others, blasting_explosives, excavation_underground, subs_lower_limits, subs_without_certificate, leases_equipment_to_others, installs_services_products, foreign_products, research_new_products, guarantees_hold_harmless, aircraft_space_products, products_recalled, others_products_own_label, products_under_others_label, vendors_coverage, sells_to_other_named_insured, medical_facilities, radioactive_exposure, hazardous_materials, operations_sold_acquired, equipment_loaned_rented, watercraft_docks, parking_facilities, parking_fee, recreation_facilities, swimming_pool, sporting_social_events, structural_alterations, demolition, joint_ventures, leased_employees, labor_interchange, day_care, crimes_on_premises, written_safety_policy, promotional_safety_claims
+- additional_remarks: only if the remarks don't fit
+- summary: one or two plain-English sentences saying what you filled in
+- missing: array of important ACORD 126 items not found in the user's information (for example class codes or the exposure amounts)
+
+If the user's information is not about general liability insurance at all, reply {"summary": "<short reason>", "missing": []}.`;
+}
+
 interface ChatImage { media_type: string; data: string }
 interface ChatMessage { role: 'user' | 'assistant'; text: string; images?: ChatImage[] }
 
@@ -170,10 +204,11 @@ export async function POST(request: Request): Promise<Response> {
   try { body = await request.json(); } catch { return json(400, 'Bad request.'); }
   const messages = toAnthropicMessages(body.messages);
   if (typeof messages === 'string') return json(400, messages);
-  // task "acord27" / "acord25" = fill a training sample of that form from the user's information (JSON reply);
+  // task "acord27" / "acord25" / "acord126" = fill a training sample of that form from the user's information (JSON reply);
   // default = tutor chat.
-  const fillForm = body.task === 'acord27' || body.task === 'acord25';
-  const systemText = body.task === 'acord27' ? acord27Prompt() : body.task === 'acord25' ? acord25Prompt() : SYSTEM_PROMPT;
+  const fillForm = body.task === 'acord27' || body.task === 'acord25' || body.task === 'acord126';
+  const systemText = body.task === 'acord27' ? acord27Prompt() : body.task === 'acord25' ? acord25Prompt()
+    : body.task === 'acord126' ? acord126Prompt() : SYSTEM_PROMPT;
 
   const encoder = new TextEncoder();
 

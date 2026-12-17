@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bot, Download, ExternalLink, FileText, ImagePlus, Laptop, Loader2, MessageCircle, RotateCcw, Send, Timer, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { destroyTrainingSample, generateCustomTrainingSample, generateTrainingSample, isCustomSampleRequest, parseSampleRequest, SAMPLE_LIFETIME_MS, type SampleForm, type TrainingSample } from '../lib/trainingSample';
+import { destroyTrainingSample, generateCustomTrainingSample, generateTrainingSample, isCustomSampleRequest, parseSampleRequest, SAMPLE_LIFETIME_MS, type SampleData, type SampleForm, type TrainingSample } from '../lib/trainingSample';
 import { parseAcord27Reply } from '../lib/acord27Layout';
-import type { Acord25Data } from '../lib/acord25Layout';
 
 interface ChatImage { media_type: string; data: string; preview: string }
 interface ChatMessage {
@@ -24,6 +23,7 @@ const BRIDGE_URL = 'http://127.0.0.1:5174';
 const SAMPLE_CARDS: { form: SampleForm; name: string; examples: string }[] = [
   { form: '27', name: 'Evidence of Property', examples: "for example a declarations page or the lender's request" },
   { form: '25', name: 'Certificate of Insurance', examples: 'for example declarations pages or the COI request email' },
+  { form: '126', name: 'General Liability', examples: 'for example the GL quote request email or an intake sheet' },
 ];
 const MAX_IMAGES_PER_MESSAGE = 4;
 const MAX_IMAGES_SENT = 4;      // across the conversation, newest first
@@ -262,7 +262,7 @@ export function ChatAssistant() {
     const reply = (m: Partial<ChatMessage>) => setMessages((all) => [...all.slice(0, -1), { role: 'assistant', text: '', local: true, ...m }]);
     setMessages([...history, { role: 'assistant', text: '', local: true }]);
     if (form === 'other') {
-      reply({ text: 'Training samples are available for the **ACORD 27** and the **ACORD 25** only. Ask me for a "sample ACORD 27" or a "sample ACORD 25".' });
+      reply({ text: 'Training samples are available for the **ACORD 27**, **ACORD 25** and **ACORD 126** only. Ask me for a "sample ACORD 27", "sample ACORD 25" or "sample ACORD 126".' });
       return;
     }
     if (custom && ready !== true) {
@@ -283,8 +283,8 @@ export function ChatAssistant() {
           headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token ?? ''}` },
           body: JSON.stringify({ task: `acord${form}`, messages: toPayload(history) }),
         });
-        // The reply is one JSON object; the same parser works for both forms.
-        const extracted = parseAcord27Reply(await readReply(res)) as Acord25Data;
+        // The reply is one JSON object; the same parser works for every form.
+        const extracted = parseAcord27Reply(await readReply(res)) as SampleData;
         sample = await generateCustomTrainingSample(form, extracted);
         const missing = (extracted.missing ?? []).filter(Boolean);
         text = `${extracted.summary ?? `Here is your ACORD ${form} built from your information.`}${missing.length ? `\n\n**Not in your information (left blank):** ${missing.join(', ')}.` : ''}\n\nIt is watermarked for training and will be removed in ${SAMPLE_LIFETIME_MS / 60000} minutes.`;
