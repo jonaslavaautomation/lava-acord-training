@@ -55,9 +55,9 @@ export function Sidebar() {
   }, []);
   // On small screens the menu closes after choosing a page.
   const navigate = (v: View) => { setOpen(false); go(v); };
-  const { isStaff, isTrainee, signOut } = useAuth();
+  const { isStaff, isGuestTrainee, signOut } = useAuth();
   const exit = () => {
-    if (isTrainee && !confirm('Exit training?\n\nYou have no password, so after exiting you will start over as a new trainee. To keep your progress, just close the tab instead and come back on this same browser.')) return;
+    if (isGuestTrainee && !confirm('Exit training?\n\nYou have no password, so after exiting you will start over as a new trainee. To keep your progress, just close the tab instead and come back on this same browser.')) return;
     signOut();
   };
   const nav = mode === 'trainer' ? trainerNav : studentNav;
@@ -144,7 +144,7 @@ export function Sidebar() {
         </button>
         <button onClick={exit} className="nav-item w-full text-muted-500">
           <LogOut className="w-[18px] h-[18px]" strokeWidth={2} />
-          <span className="flex-1 text-left">{isTrainee ? 'Exit training' : 'Sign out'}</span>
+          <span className="flex-1 text-left">{isGuestTrainee ? 'Exit training' : 'Sign out'}</span>
         </button>
       </div>
     </aside>

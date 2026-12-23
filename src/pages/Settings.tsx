@@ -5,6 +5,7 @@ import { Badge } from '../components/ui';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { PasswordForm } from '../components/PasswordForm';
+import { normalizeName, traineePassword } from '../lib/traineeLogin';
 import { supabase } from '../lib/supabase';
 
 export function Settings() {
@@ -135,7 +136,7 @@ export function Settings() {
 
 /** Trainees (no email account) edit the details they entered on the start screen. */
 function TraineeDetailsForm() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile, refreshProfile, isEmailTrainee, session } = useAuth();
   const [d, setD] = useState({
     first: profile?.first_name ?? '', last: profile?.last_name ?? '',
     agency: profile?.agency_name ?? '', trainer: profile?.trainer_name ?? '',
@@ -148,6 +149,16 @@ function TraineeDetailsForm() {
       p_first_name: d.first, p_last_name: d.last, p_agency_name: d.agency, p_trainer_name: d.trainer,
     });
     if (error) { setStatus('error'); return; }
+    // Email + name trainees sign in with their name: keep the sign-in in step with a corrected name.
+    const email = session?.user.email;
+    if (isEmailTrainee && email && normalizeName(d.first, d.last) !== normalizeName(profile?.first_name ?? '', profile?.last_name ?? '')) {
+      const { error: pwError } = await supabase.auth.updateUser({ password: await traineePassword(email, d.first, d.last) });
+      if (pwError) {
+        // Put the old name back so the trainee can still sign in.
+        await supabase.rpc('update_trainee_details', { p_first_name: profile?.first_name, p_last_name: profile?.last_name, p_agency_name: d.agency, p_trainer_name: d.trainer });
+        setStatus('error'); return;
+      }
+    }
     await refreshProfile();
     setStatus('saved'); setTimeout(() => setStatus('idle'), 2000);
   };
@@ -159,6 +170,12 @@ function TraineeDetailsForm() {
   );
   return (
     <div className="space-y-3">
+      {isEmailTrainee && session?.user.email && (
+        <p className="flex items-start gap-2 text-xs text-muted-400">
+          <Mail className="w-4 h-4 shrink-0 text-muted-500" />
+          <span>You sign in with <span className="text-slate-200">{session.user.email}</span> and your first and last name. If you change your name here, use the new name next time you sign in.</span>
+        </p>
+      )}
       <div className="grid sm:grid-cols-2 gap-4">
         {field('first', 'First name', <User className="w-4 h-4" />)}
         {field('last', 'Last name', <User className="w-4 h-4" />)}

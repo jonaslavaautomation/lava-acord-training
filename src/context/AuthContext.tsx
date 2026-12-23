@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/types';
+import { cleanName, EMAIL_NAME_LOGIN, normalizeEmail, traineePassword } from '@/lib/traineeLogin';
 
 interface AuthState {
   session: Session | null;
@@ -10,9 +11,14 @@ interface AuthState {
   isStaff: boolean;
   isAdmin: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  /** True for trainees who started with their name only (Supabase anonymous session). */
+  /** True for trainees: email + name accounts, and older browser-only (anonymous) trainees. */
   isTrainee: boolean;
-  startTraining: (details: TraineeDetails) => Promise<void>;
+  /** True only for older browser-only trainees (no email): signing out loses their progress. */
+  isGuestTrainee: boolean;
+  /** True for trainees who sign in with email + name (their name is part of their sign-in). */
+  isEmailTrainee: boolean;
+  /** Trainee sign-in: the same email + name opens the account, a new email creates it, a different name is refused. */
+  traineeSignIn: (details: TraineeSignIn) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   /** True after opening a password-reset or invite email link: the user must choose a password first. */
   needsNewPassword: boolean;
@@ -22,12 +28,14 @@ interface AuthState {
   refreshProfile: () => Promise<void>;
 }
 
-export interface TraineeDetails {
+export interface TraineeSignIn {
+  email: string;
   firstName: string;
   lastName: string;
-  agencyName: string;
-  trainerName: string;
 }
+
+const NAME_MISMATCH = 'This email is already registered with a different name. Type your first and last name exactly as you did the first time. (Trainers and administrators sign in at the admin page.)';
+const STAFF_ACCOUNT = 'This is a trainer or administrator account. Please sign in at the admin page with your password.';
 
 const AuthContext = createContext<AuthState | null>(null);
 
@@ -74,22 +82,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw new Error(error.message);
   }, []);
 
-  const startTraining = useCallback(async (d: TraineeDetails) => {
-    const clean = (v: string) => v.trim().replace(/\s+/g, ' ');
-    const { error } = await supabase.auth.signInAnonymously({
-      options: {
-        data: {
-          first_name: clean(d.firstName), last_name: clean(d.lastName),
-          agency_name: clean(d.agencyName), trainer_name: clean(d.trainerName),
-          full_name: `${clean(d.firstName)} ${clean(d.lastName)}`,
-        },
-      },
-    });
+  const traineeSignIn = useCallback(async (d: TraineeSignIn) => {
+    const email = normalizeEmail(d.email);
+    const first = cleanName(d.firstName);
+    const last = cleanName(d.lastName);
+    const password = await traineePassword(email, first, last);
+
+    // Coming back: the same email + name opens the account.
+    const attempt = await supabase.auth.signInWithPassword({ email, password });
+    const error = attempt.error;
+    let data = attempt.data;
+    if (error && /email not confirmed/i.test(error.message)) {
+      throw new Error('Your account is waiting for email confirmation. Please ask your administrator to turn off "Confirm email" in Supabase (Authentication > Sign In / Providers > Email).');
+    }
     if (error) {
-      if (/anonymous/i.test(error.message)) {
-        throw new Error('Trainee access is not switched on yet. Please ask your administrator to enable anonymous sign-ins in Supabase.');
+      // New email: create the account. An existing email with another name (or a staff password) is refused.
+      const up = await supabase.auth.signUp({
+        email, password,
+        options: { data: { first_name: first, last_name: last, full_name: `${first} ${last}`, login: EMAIL_NAME_LOGIN } },
+      });
+      if (up.error) {
+        if (/already|registered|exists/i.test(up.error.message)) throw new Error(NAME_MISMATCH);
+        if (/signups? not allowed|disabled/i.test(up.error.message)) throw new Error('New sign-ups are switched off. Please ask your administrator to allow new users in Supabase.');
+        throw new Error(up.error.message);
       }
-      throw new Error(error.message);
+      // With email confirmation on, Supabase answers an existing email with a placeholder user and no identities.
+      if (up.data.user && (up.data.user.identities ?? []).length === 0) throw new Error(NAME_MISMATCH);
+      if (!up.data.session) {
+        throw new Error('Your account was created, but it needs email confirmation first. Please ask your administrator to turn off "Confirm email" in Supabase (Authentication > Sign In / Providers > Email).');
+      }
+      data = { user: up.data.user!, session: up.data.session } as typeof data;
+    }
+
+    // Only trainee accounts open this way; staff use their password at /admin.
+    const { data: me } = await supabase.from('profiles').select('role').eq('id', data.user!.id).maybeSingle();
+    if (me && me.role !== 'student') {
+      await supabase.auth.signOut();
+      throw new Error(STAFF_ACCOUNT);
     }
   }, []);
 
@@ -99,7 +128,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updatePassword = useCallback(async (password: string) => {
-    const { error } = await supabase.auth.updateUser({ password });
+    // A real password ends email + name sign-in for this account (e.g. a trainee promoted to trainer).
+    const { error } = await supabase.auth.updateUser({ password, data: { login: 'password' } });
     if (error) throw new Error(error.message);
     setNeedsNewPassword(false);
     // Remove the one-time link details from the address bar.
@@ -115,10 +145,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isStaff = profile?.role === 'trainer' || profile?.role === 'admin';
   const isAdmin = profile?.role === 'admin';
-  const isTrainee = !!session?.user.is_anonymous;
+  const isGuestTrainee = !!session?.user.is_anonymous;
+  const isEmailTrainee = !isGuestTrainee && session?.user.user_metadata?.login === EMAIL_NAME_LOGIN && profile?.role === 'student';
+  const isTrainee = isGuestTrainee || isEmailTrainee;
 
   return (
-    <AuthContext.Provider value={{ session, profile, loading, isStaff, isAdmin, isTrainee, signIn, startTraining, sendPasswordReset, needsNewPassword, updatePassword, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ session, profile, loading, isStaff, isAdmin, isTrainee, isGuestTrainee, isEmailTrainee, signIn, traineeSignIn, sendPasswordReset, needsNewPassword, updatePassword, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

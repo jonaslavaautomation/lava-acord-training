@@ -1,23 +1,26 @@
 import { useState } from 'react';
-import { AlertCircle, ArrowRight, Building2, GraduationCap, Loader2, User } from 'lucide-react';
+import { AlertCircle, ArrowRight, Loader2, Mail, User } from 'lucide-react';
 import { BrandLockup } from '../components/BrandLockup';
 import { useAuth } from '../context/AuthContext';
+import { isValidEmail } from '../lib/traineeLogin';
 
-/** Trainees (VAs) start here: no account or password, just who they are. */
+/** Trainees (VAs) sign in or register here with their email and full name. No password. */
 export function TraineeStart() {
-  const { startTraining } = useAuth();
+  const { traineeSignIn } = useAuth();
+  const [email, setEmail] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [agencyName, setAgencyName] = useState('');
-  const [trainerName, setTrainerName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const complete = isValidEmail(email) && firstName.trim() && lastName.trim();
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidEmail(email)) { setError('Please enter a valid email address, for example maria@agency.com.'); return; }
     setBusy(true); setError(null);
     try {
-      await startTraining({ firstName, lastName, agencyName, trainerName });
+      await traineeSignIn({ email, firstName, lastName });
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -32,12 +35,16 @@ export function TraineeStart() {
           <div className="text-[11px] text-muted-500 uppercase tracking-wider leading-tight">ACORD Training Simulator</div>
         </div>
 
-        <form onSubmit={submit} className="card p-7 space-y-4">
+        <form onSubmit={submit} className="card p-7 space-y-4" noValidate>
           <div>
-            <h1 className="text-xl font-semibold text-white tracking-tight">Welcome! Let's get you started</h1>
-            <p className="text-sm text-muted-400 mt-1">Tell us who you are. No account or password needed.</p>
+            <h1 className="text-xl font-semibold text-white tracking-tight">Sign in or register</h1>
+            <p className="text-sm text-muted-400 mt-1">Enter your email and full name. No password needed.</p>
           </div>
 
+          <Field icon={<Mail className="w-4 h-4" />} label="Email (work or personal)">
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={254}
+              className="input pl-9" placeholder="maria@agency.com" autoComplete="email" inputMode="email" />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field icon={<User className="w-4 h-4" />} label="First name">
               <input value={firstName} onChange={(e) => setFirstName(e.target.value)} required maxLength={60} className="input pl-9" placeholder="Maria" autoComplete="given-name" />
@@ -46,22 +53,20 @@ export function TraineeStart() {
               <input value={lastName} onChange={(e) => setLastName(e.target.value)} required maxLength={60} className="input pl-9" placeholder="Santos" autoComplete="family-name" />
             </Field>
           </div>
-          <Field icon={<Building2 className="w-4 h-4" />} label="Insurance agency">
-            <input value={agencyName} onChange={(e) => setAgencyName(e.target.value)} required maxLength={120} className="input pl-9" placeholder="Agency you are connected with" autoComplete="organization" />
-          </Field>
-          <Field icon={<GraduationCap className="w-4 h-4" />} label="Trainer">
-            <input value={trainerName} onChange={(e) => setTrainerName(e.target.value)} required maxLength={120} className="input pl-9" placeholder="Name of your trainer" />
-          </Field>
 
-          {error && <div className="flex items-start gap-2 p-3 rounded-lg bg-lava-600/10 border border-lava-600/20 text-xs text-lava-300"><AlertCircle className="w-4 h-4 shrink-0" /> {error}</div>}
+          {error && <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-lava-600/10 border border-lava-600/20 text-xs text-lava-300"><AlertCircle className="w-4 h-4 shrink-0" /> {error}</div>}
 
-          <button type="submit" disabled={busy || !firstName.trim() || !lastName.trim() || !agencyName.trim() || !trainerName.trim()} className="btn-primary w-full py-3">
+          <button type="submit" disabled={busy || !complete} className="btn-primary w-full py-3">
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-            Start training
+            Continue
           </button>
 
-          <p className="text-[11px] text-muted-500 leading-relaxed">
-            Your progress is saved on this browser. Use the same computer and browser each time you come back, and don't clear its browsing data.
+          <ul className="text-[11px] text-muted-500 leading-relaxed space-y-1 list-disc pl-4">
+            <li><span className="text-slate-300">First time?</span> This creates your account.</li>
+            <li><span className="text-slate-300">Coming back?</span> Use the same email and the same name, on any computer. Your progress is saved to your account.</li>
+          </ul>
+          <p className="text-[11px] text-muted-600 text-center pt-1">
+            Trainer or administrator? <a href="/admin" className="text-muted-400 hover:text-white underline underline-offset-2">Sign in here</a>
           </p>
         </form>
       </div>

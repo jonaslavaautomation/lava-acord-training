@@ -27,7 +27,13 @@ Vercel auto-deploys every push to `main`. Treat a push as going live.
 - Security model: RLS on every table; roles `student` / `trainer` / `admin` in `profiles` (`is_staff()`, `is_admin()`).
   Answer keys, scenario facts and grading details are staff-only, and grading runs server-side (`submit_assessment`, `lava_private.grade_values`).
   Never move expected answers or grading into the browser. `SECURITY DEFINER` functions must set `search_path`.
-- Trainees have no password: the start screen (`src/pages/TraineeStart.tsx`) creates a Supabase anonymous session, and the new-user trigger stores name, agency and trainer. Anonymous users must never become admin.
+- Trainees sign in with email + first and last name, no password (owner requirement). `src/pages/TraineeStart.tsx` calls
+  `traineeSignIn` in `AuthContext.tsx`: a normal Supabase email account whose password is derived from email + name
+  (`src/lib/traineeLogin.ts`, metadata `login: 'email-name'`). Same email + same name signs in; same email + a different name is
+  refused. New accounts then add agency and trainer once (`TraineeFinishSetup.tsx`). Requires Supabase "Confirm email" OFF and
+  sign-ups allowed. Staff accounts have real passwords, so this page can't open them, and a non-student `email-name` account is
+  blocked. Changing the name in Settings also changes the derived password. Older trainees may still be anonymous sessions
+  (`isGuestTrainee`). Trainees must never become admin through these paths.
 
 ## Generated files: edit the source, then regenerate
 | Generated file | Source | Command |
@@ -80,5 +86,11 @@ with `CHAT_ENGINE=claude-code` (`api/_claude-code.ts` runs the `claude` CLI with
 `ChatAssistant.tsx` tries the site's own `/api/chat` first, then the bridge. It is always admin-only and only works on that PC.
 Start it with `Start ACORD Assistant.bat`; `scripts/turn-on-autostart.bat` adds it to Windows startup (the owner's choice).
 Never give this path tool access (files, shell): web requests must not be able to run commands on the PC.
+Gemini (for the other admins, who have no Claude login): with `GEMINI_API_KEY` set in Vercel (key from aistudio.google.com;
+optional `GEMINI_MODEL`, default `gemini-flash-latest`) and no `ANTHROPIC_API_KEY`, `/api/chat` answers through `api/_gemini.ts`
+for every admin from any computer (access still follows `CHAT_ACCESS`, default admin-only). Engine order: Claude Code (local) →
+`ANTHROPIC_API_KEY` → `GEMINI_API_KEY`. A browser that has reached the PC bridge before tries it first (localStorage
+`lava-acord-bridge-seen`), so the owner keeps Claude; other browsers never probe 127.0.0.1 while the website's engine works.
+A free AI Studio key may let Google use the prompts; for real client documents enable billing on the key.
 
 `DEVELOPMENT_SUMMARY.md` is an older build log: where it disagrees with this file, this file is current.

@@ -18,6 +18,12 @@ interface ChatMessage {
 
 /** The ACORD Assistant bridge on the owner's PC (scripts/assistant-bridge.mjs). Only reachable from that PC. */
 const BRIDGE_URL = 'http://127.0.0.1:5174';
+/** Set in a browser once it has reached the PC helper, so that browser keeps using Claude on that PC first.
+ *  Other admins' browsers never look for the helper while the website's own assistant (e.g. Gemini) is on,
+ *  which also spares them the browser's "access apps on this device" prompt. */
+const BRIDGE_SEEN_KEY = 'lava-acord-bridge-seen';
+const bridgeSeen = () => { try { return localStorage.getItem(BRIDGE_SEEN_KEY) === '1'; } catch { return false; } };
+const markBridgeSeen = () => { try { localStorage.setItem(BRIDGE_SEEN_KEY, '1'); } catch { /* private window */ } };
 
 /** Forms the assistant can make watermarked training samples of. */
 const SAMPLE_CARDS: { form: SampleForm; name: string; examples: string }[] = [
@@ -168,25 +174,33 @@ export function ChatAssistant() {
   // null = still checking; false = neither is available.
   const [ready, setReady] = useState<boolean | null>(null);
   const [apiBase, setApiBase] = useState('');
+  const [engine, setEngine] = useState<string | null>(null);
   useEffect(() => {
     // Keep checking every few seconds until connected, so it connects by itself once the PC helper is up.
     if (!open || ready === true) return;
     let cancelled = false;
+    /** The engine name when that address has a working assistant, otherwise null. */
     const probe = async (base: string) => {
       try {
         const r = await fetch(`${base}/api/chat`, { method: 'GET', signal: AbortSignal.timeout(3000) });
-        return r.ok && !!((await r.json()) as { ready?: boolean }).ready;
+        const info = r.ok ? (await r.json()) as { ready?: boolean; engine?: string } : null;
+        return info?.ready ? info.engine ?? 'api' : null;
       } catch {
-        return false;
+        return null;
       }
     };
     const check = async () => {
-      let base: string | null = null;
-      if (await probe('')) base = '';
-      // Only the administrator's own PC runs the Claude Code helper; don't make trainers' browsers look for it.
-      else if (isAdmin && await probe(BRIDGE_URL)) base = BRIDGE_URL;
+      let found: { base: string; engine: string } | null = null;
+      let e: string | null;
+      // Only administrators' PCs can run the Claude Code helper; a browser that has used it before tries it first.
+      if (isAdmin && bridgeSeen() && (e = await probe(BRIDGE_URL))) found = { base: BRIDGE_URL, engine: e };
+      else if ((e = await probe(''))) found = { base: '', engine: e };
+      else if (isAdmin && (e = await probe(BRIDGE_URL))) found = { base: BRIDGE_URL, engine: e };
       if (cancelled) return;
-      if (base !== null) { setApiBase(base); setReady(true); } else setReady(false);
+      if (found) {
+        if (found.base === BRIDGE_URL) markBridgeSeen();
+        setApiBase(found.base); setEngine(found.engine); setReady(true);
+      } else setReady(false);
     };
     check();
     const timer = window.setInterval(check, 5000);
@@ -382,7 +396,8 @@ export function ChatAssistant() {
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-white">ACORD Assistant</div>
           <div className="text-[11px] text-muted-500">
-            {ready === null ? 'Connecting…' : viaPc ? 'Ask about ACORD forms · via Claude Code on your PC' : 'Ask about ACORD 125, 126, 127, 130, 140, 27, 25'}
+            {ready === null ? 'Connecting…' : viaPc ? 'Ask about ACORD forms · via Claude Code on your PC'
+              : engine === 'gemini' ? 'Ask about ACORD forms · powered by Gemini' : 'Ask about ACORD 125, 126, 127, 130, 140, 27, 25'}
           </div>
         </div>
         {messages.length > 0 && (
@@ -415,8 +430,8 @@ export function ChatAssistant() {
           <div className="p-3 rounded-lg border border-line-subtle bg-bg-base text-xs text-muted-400 leading-relaxed space-y-1.5">
             {isAdmin ? (
               <>
-                <p className="text-slate-200 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin text-lava-400" /> Connecting to the AI chat on your PC…</p>
-                <p>It starts by itself when you sign in to Windows and connects here automatically. If your browser asks to let this site access apps on this device, click Allow. Training samples work right away.</p>
+                <p className="text-slate-200 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin text-lava-400" /> Connecting to the AI chat…</p>
+                <p>On the computer that runs the assistant it starts by itself and connects here automatically (if your browser asks to let this site access apps on this device, click Allow). On other computers the AI chat works once it is switched on for the website. Training samples work right away.</p>
               </>
             ) : (
               <p>The AI chat runs on the administrator's computer, so it isn't available here. You can still create a watermarked training sample below.</p>

@@ -1,5 +1,6 @@
 // ACORD Assistant — Vercel serverless function (POST /api/chat).
-// The Anthropic API key stays on the server (Vercel env var ANTHROPIC_API_KEY); the browser never sees it.
+// Engines, in order: Claude Code on the owner's PC (CHAT_ENGINE=claude-code, local only), the Claude API
+// (ANTHROPIC_API_KEY), or Google Gemini (GEMINI_API_KEY, see _gemini.ts). Keys stay on the server; the browser never sees them.
 // Only signed-in users of the app (trainees, trainers, admin) can call it.
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
@@ -163,10 +164,18 @@ function toAnthropicMessages(input: unknown): Anthropic.Beta.BetaMessageParam[] 
 }
 
 /** Lets the chat window know whether it can answer here, before the user types anything. */
+type Engine = 'claude-code' | 'claude' | 'gemini' | null;
+function pickEngine(): Engine {
+  if (process.env.CHAT_ENGINE === 'claude-code' && !process.env.VERCEL) return 'claude-code';
+  if (process.env.ANTHROPIC_API_KEY) return 'claude';
+  if (process.env.GEMINI_API_KEY) return 'gemini';
+  return null;
+}
+
 export function GET(): Response {
-  const useClaudeCode = process.env.CHAT_ENGINE === 'claude-code' && !process.env.VERCEL;
-  const ready = !!process.env.VITE_SUPABASE_URL && (useClaudeCode || !!process.env.ANTHROPIC_API_KEY);
-  return new Response(JSON.stringify({ ready, engine: useClaudeCode ? 'claude-code' : 'api' }), {
+  const engine = pickEngine();
+  const ready = !!process.env.VITE_SUPABASE_URL && engine !== null;
+  return new Response(JSON.stringify({ ready, engine }), {
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   });
 }
@@ -176,9 +185,10 @@ export async function POST(request: Request): Promise<Response> {
   const supabaseUrl = process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY;
   // CHAT_ENGINE=claude-code (local .env only): answer through Claude Code on this PC with the owner's Claude account.
-  const useClaudeCode = process.env.CHAT_ENGINE === 'claude-code' && !process.env.VERCEL;
-  if (!supabaseUrl || !supabaseKey || (!useClaudeCode && !apiKey)) {
-    return json(503, 'The ACORD Assistant is not set up yet. Add ANTHROPIC_API_KEY to the .env file (on your PC) or to the Vercel environment variables, or set CHAT_ENGINE=claude-code in .env to use Claude Code on your PC.');
+  const engine = pickEngine();
+  const useClaudeCode = engine === 'claude-code';
+  if (!supabaseUrl || !supabaseKey || engine === null) {
+    return json(503, 'The ACORD Assistant is not set up yet. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to the Vercel environment variables, or set CHAT_ENGINE=claude-code in .env to use Claude Code on your PC.');
   }
 
   // Only signed-in users of the app.
@@ -228,6 +238,27 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
     return new Response(local, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+
+  if (engine === 'gemini') {
+    const geminiKey = process.env.GEMINI_API_KEY as string;
+    const viaGemini = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (s: string) => controller.enqueue(encoder.encode(s));
+        try {
+          const { streamViaGemini } = await import('./_gemini.js');
+          await streamViaGemini(geminiKey, systemText, messages, send, fillForm);
+        } catch (err) {
+          console.error('ACORD Assistant (Gemini) error', err);
+          send('\n\nSomething went wrong. Please try again.');
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(viaGemini, {
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' },
+    });
   }
 
   const client = new Anthropic({ apiKey });
